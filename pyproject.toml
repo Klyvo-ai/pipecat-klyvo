@@ -1,0 +1,82 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pipecat-klyvo"
+dynamic = ["version"]
+description = "Klyvo talking avatar for Pipecat voice bots: a face that follows the bot's own voice"
+readme = "README.md"
+license = "BSD-2-Clause"
+license-files = ["LICENSE"]
+# pipecat-ai needs Python 3.11 or later since 1.0.
+requires-python = ">=3.11"
+authors = [{ name = "Klyvo", email = "wallace@klyvo-ai.com" }]
+keywords = ["pipecat", "avatar", "talking avatar", "ai avatar", "lip sync", "voice agent", "klyvo"]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Topic :: Multimedia :: Sound/Audio",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3 :: Only",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pipecat-ai>=1.15.0,<2",
+    "klyvo>=0.1.2",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.2", "pytest-asyncio>=1.1"]
+example = [
+    "pipecat-ai[google,webrtc,silero,runner]>=1.15.0,<2",
+    "python-dotenv>=1.0",
+]
+
+[project.urls]
+Documentation = "https://app.klyvo-ai.com/#/docs"
+Website = "https://klyvo-ai.com"
+Source = "https://github.com/Klyvo-ai/pipecat-klyvo"
+Changelog = "https://github.com/Klyvo-ai/pipecat-klyvo/blob/main/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "src/pipecat_klyvo/version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pipecat_klyvo"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/pipecat_klyvo",
+    "tests/*.py",
+    "examples/bot.py",
+    "examples/env.example",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+exclude = ["**/.env"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "D", "B", "UP"]
+ignore = ["D105", "D107"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D"]
+"examples/bot.py" = ["E501"]
