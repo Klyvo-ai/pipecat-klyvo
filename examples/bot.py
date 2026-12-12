@@ -7,8 +7,7 @@
 
 The bot is a standard Pipecat pipeline: Gemini Live (speech-to-speech) over SmallWebRTC.
 `KlyvoAvatarProcessor` gives the page its Klyvo session over RTVI; the page connects the
-`<klyvo-avatar>` element to the PipecatClient (`KlyvoConnect.pipecat(client, "#avatar")`)
-and the avatar follows the bot's voice. The bot's audio is not changed.
+`<klyvo-avatar>` element to the PipecatClient (`KlyvoConnect.pipecat(client, "#avatar")`).
 
 Run:
 
@@ -62,7 +61,7 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     )
 
     # The Klyvo avatar: answers the page's "klyvo-session" request. KLYVO_API_KEY stays on
-    # this server; the page only gets a short-lived session. The audio passes untouched.
+    # this server; the page only gets a short-lived session.
     avatar = KlyvoAvatarProcessor(avatar_id=os.environ["KLYVO_AVATAR_ID"])
 
     context = LLMContext()

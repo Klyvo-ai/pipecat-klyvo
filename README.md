@@ -6,9 +6,8 @@ blinking and emotions. Use one of the ready-made avatars or create your own from
 single photo.
 
 Your bot keeps its own speech-to-text, LLM, voice and transport. `KlyvoAvatarProcessor`
-is a pass-through processor: it does not change, delay or duplicate the bot's audio. It
-only answers the page's `klyvo-session` RTVI request with a Klyvo session, opened with
-your API key on your server, and ends that session when the conversation ends.
+answers the page's `klyvo-session` RTVI request with a Klyvo session, opened with your
+API key on your server, and ends that session when the conversation ends.
 
 > This integration is built and maintained by Klyvo, the company behind the Klyvo
 > avatar API.
@@ -53,7 +52,7 @@ pipeline = Pipeline([
     user_aggregator,
     llm,
     tts,
-    avatar,              # pass-through: the bot's audio is not changed
+    avatar,              # Klyvo avatar session
     transport.output(),
     assistant_aggregator,
 ])
@@ -90,8 +89,8 @@ talking; only the avatar is missing.
 ### Page
 
 Load the Klyvo player and connector, add the `<klyvo-avatar>` element and connect it to
-your `PipecatClient` **before** calling `connect()`. The page still plays the bot's
-voice as usual; the avatar follows it.
+your `PipecatClient` **before** calling `connect()`. The page plays the bot's voice as
+usual.
 
 ```html
 <script src="https://api.klyvo-ai.com/v1/player/klyvo-avatar.js"></script>

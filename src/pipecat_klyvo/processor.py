@@ -5,10 +5,9 @@
 #
 """Pipeline processor that gives a Pipecat bot's client page its Klyvo avatar session.
 
-The page shows the avatar with the ``<klyvo-avatar>`` element and hands it the bot's
-audio track (``KlyvoConnect.pipecat(client, "#avatar")``). The bot's audio is never
-changed, delayed or duplicated: this processor only answers an RTVI request, so the bot
-keeps its own speech-to-text, LLM, voice and transport.
+The page shows the avatar with the ``<klyvo-avatar>`` element, connected to the
+PipecatClient with ``KlyvoConnect.pipecat(client, "#avatar")``. The bot keeps its own
+speech-to-text, LLM, voice and transport.
 """
 
 from __future__ import annotations
