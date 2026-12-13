@@ -14,6 +14,7 @@ Run:
     uv run examples/bot.py      # then open http://localhost:7860
 """
 
+import asyncio
 import json
 import os
 
@@ -94,11 +95,32 @@ async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
     async def on_session_error(_avatar, error):
         logger.warning(f"Klyvo session refused: {error.code} {error.message}")
 
+    # Greet once the page shows the avatar (it sends "avatar-ready"), so the first words
+    # come with the face; after 8 s the bot greets anyway.
+    greeted = False
+
+    async def greet():
+        nonlocal greeted
+        if greeted:
+            return
+        greeted = True
+        context.add_message({"role": "user", "content": "Greet the visitor in one short sentence."})
+        await worker.queue_frames([LLMRunFrame()])
+
+    @worker.rtvi.event_handler("on_client_message")
+    async def on_client_message(_rtvi, message):
+        if message.type == "avatar-ready":
+            await greet()
+
     @transport.event_handler("on_client_connected")
     async def on_client_connected(_transport, _client):
         logger.info("Visitor connected")
-        context.add_message({"role": "user", "content": "Greet the visitor in one short sentence."})
-        await worker.queue_frames([LLMRunFrame()])
+
+        async def fallback():
+            await asyncio.sleep(8)
+            await greet()
+
+        asyncio.create_task(fallback())
 
     @transport.event_handler("on_client_disconnected")
     async def on_client_disconnected(_transport, _client):
@@ -148,7 +170,10 @@ PAGE = """<!doctype html>
   const avatarEl = $("avatar");
   let client, unlink;
 
-  avatarEl.addEventListener("klyvo-ready", () => say("Say hello! You can interrupt the bot at any time."));
+  avatarEl.addEventListener("klyvo-ready", () => {
+    say("Say hello! You can interrupt the bot at any time.");
+    client?.sendClientMessage("avatar-ready", {});   // the bot greets once the face is on screen
+  });
   avatarEl.addEventListener("klyvo-error", (e) => say(`Avatar unavailable (${e.detail.code}): the voice continues.`));
   avatarEl.addEventListener("klyvo-sound-blocked", () => say("Tap the page to turn the sound on."));
 

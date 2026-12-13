@@ -89,8 +89,9 @@ talking; only the avatar is missing.
 ### Page
 
 Load the Klyvo player and connector, add the `<klyvo-avatar>` element and connect it to
-your `PipecatClient` **before** calling `connect()`. The page plays the bot's voice as
-usual.
+your `PipecatClient` **before** calling `connect()`. Leave your bot audio as
+it is: the avatar plays the bot's voice in sync with its mouth and mutes the page's copy
+(pass `{ play: false }` as a third argument to keep the page playing it).
 
 ```html
 <script src="https://api.klyvo-ai.com/v1/player/klyvo-avatar.js"></script>
