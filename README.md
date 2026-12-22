@@ -127,16 +127,19 @@ If your page has a Content-Security-Policy, allow
 
 ## Example
 
-[`examples/bot.py`](examples/bot.py) is a complete bot in one file: Gemini Live over
-SmallWebRTC, with its page served at `/`.
+A complete bot you can run as is: [`examples/bot.py`](examples/bot.py) talks with Gemini Live
+over SmallWebRTC as Ethan, a ready-made avatar (voice Umbriel), and serves its page at `/`, with
+the avatar, the conversation as text and a microphone button. You need two keys: Google AI
+Studio and Klyvo.
 
 ```bash
-cp examples/env.example .env      # set GOOGLE_API_KEY, KLYVO_API_KEY and KLYVO_AVATAR_ID
+cp examples/env.example .env      # set GOOGLE_API_KEY and KLYVO_API_KEY
 uv sync --extra example
 uv run examples/bot.py            # then open http://localhost:7860
 ```
 
-Talk to the avatar, and interrupt it while it speaks: it stops with the bot's voice.
+Talk to the avatar, and interrupt it while it speaks: it stops with the bot's voice. To use
+another avatar, set `KLYVO_AVATAR_ID` (and `GEMINI_VOICE` for its voice).
 
 ## Compatibility
 
