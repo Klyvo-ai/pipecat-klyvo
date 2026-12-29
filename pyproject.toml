@@ -11,7 +11,7 @@ license = "BSD-2-Clause"
 license-files = ["LICENSE"]
 # pipecat-ai needs Python 3.11 or later since 1.0.
 requires-python = ">=3.11"
-authors = [{ name = "Klyvo", email = "wallace@klyvo-ai.com" }]
+authors = [{ name = "Klyvo", email = "contact@klyvo-ai.com" }]
 keywords = ["pipecat", "avatar", "talking avatar", "ai avatar", "lip sync", "voice agent", "klyvo"]
 classifiers = [
     "Intended Audience :: Developers",

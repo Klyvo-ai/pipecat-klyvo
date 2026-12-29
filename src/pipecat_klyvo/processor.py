@@ -26,6 +26,9 @@ from pipecat.utils.errors import ErrorCategory
 SESSION_REQUEST = "klyvo-session"
 """RTVI client request type the page sends to get its Klyvo session."""
 
+_END_WAIT_S = 3.0
+_OPEN_WAIT_S = 10.0
+
 
 class KlyvoAvatarProcessor(FrameProcessor):
     """Opens the Klyvo avatar session for the bot's client page.
@@ -40,9 +43,12 @@ class KlyvoAvatarProcessor(FrameProcessor):
        key, which stays on this server, and answers with ``{session, avatar, api}``. The
        page needs no endpoint of its own, and a session exists only while a bot is
        connected. The same session is reused if the page asks again (a reload of the
-       avatar element); at most ``max_sessions`` sessions are requested per connection,
-       refusals included.
-    2. **Session end.** When the pipeline ends, the session is closed at once, which frees
+       avatar element).
+    2. **A new session when one is over.** After a long silence or the maximum duration
+       the session ends. The page then asks again with ``{"session": <the one that
+       ended>}`` as soon as someone speaks, and the processor opens another one. At most
+       ``max_sessions`` sessions are requested per connection, refusals included.
+    3. **Session end.** When the pipeline ends, the session is closed at once, which frees
        the concurrent session in your plan.
 
     If Klyvo refuses a session, the page gets an error response
@@ -73,7 +79,7 @@ class KlyvoAvatarProcessor(FrameProcessor):
         max_duration_s: int | None = None,
         max_idle_s: int | None = None,
         mood: str | None = None,
-        max_sessions: int = 3,
+        max_sessions: int = 10,
         **kwargs: Any,
     ):
         """Initialize the processor.
@@ -91,7 +97,7 @@ class KlyvoAvatarProcessor(FrameProcessor):
             mood: Mood for the session (``"receptive"``, ``"neutral"`` or
                 ``"irritated"``). Defaults to the avatar's mood.
             max_sessions: Most session requests sent to Klyvo for one connection,
-                refusals included (1 to 10).
+                refusals included (1 to 50).
             **kwargs: Passed to :class:`~pipecat.processors.frame_processor.FrameProcessor`.
 
         Raises:
@@ -102,8 +108,8 @@ class KlyvoAvatarProcessor(FrameProcessor):
         avatar_id = avatar_id or os.environ.get("KLYVO_AVATAR_ID", "")
         if not avatar_id:
             raise ValueError("Pass avatar_id or set KLYVO_AVATAR_ID.")
-        if not 1 <= max_sessions <= 10:
-            raise ValueError("max_sessions must be between 1 and 10.")
+        if not 1 <= max_sessions <= 50:
+            raise ValueError("max_sessions must be between 1 and 50.")
         self._avatar_id = avatar_id
         self._client = client or Klyvo(api_key=api_key)
         self._options: dict[str, Any] = {"ttl_s": 600}
@@ -116,6 +122,8 @@ class KlyvoAvatarProcessor(FrameProcessor):
         self._max_sessions = max_sessions
         self._attempts = 0
         self._session: Session | None = None
+        self._opening: asyncio.Future | None = None
+        self._ended = False
         self._lock = asyncio.Lock()
         self._tasks: set = set()
         self._register_event_handler("on_session_created")
@@ -155,41 +163,90 @@ class KlyvoAvatarProcessor(FrameProcessor):
         for task in list(self._tasks):
             await self.cancel_task(task)
         self._tasks.clear()
+        if self._opening is not None:
+            # The pipeline ended while Klyvo was opening a session: end that one too.
+            done, _ = await asyncio.wait({self._opening}, timeout=_OPEN_WAIT_S)
+            if done and not self._opening.cancelled() and self._opening.exception() is None:
+                self._session = self._opening.result()
+            self._opening = None
         await self.end_session()
 
     async def end_session(self) -> None:
-        """End the open session now (also done when the pipeline ends). Safe to call twice."""
+        """End the avatar for this connection (also done when the pipeline ends).
+
+        The page keeps the bot's voice and gets no other session. Safe to call twice.
+        """
+        self._ended = True
         session, self._session = self._session, None
-        if session is None:
-            return
+        if session is not None:
+            await self._end(session)
+
+    async def _end(self, session: Session, timeout: float | None = None) -> None:
         try:
-            await asyncio.to_thread(self._client.end_session, session)
+            await asyncio.wait_for(asyncio.to_thread(self._client.end_session, session), timeout)
         except Exception as error:  # the session also ends by itself when the page goes quiet
-            logger.debug(f"{self}: could not end the Klyvo session: {error}")
+            logger.debug(f"{self}: could not end the Klyvo session: {error!r}")
 
     async def _answer(self, request: RTVIClientMessageFrame):
+        # The page names the session that is over. Only the current one can be replaced: a
+        # late request about an older session gets the current one.
+        over = request.data.get("session") if isinstance(request.data, dict) else None
         async with self._lock:
+            if self._ended:
+                await self._over(request)
+                return
+            if self._session is not None and over and over == self._session.token:
+                if self._attempts < self._max_sessions:
+                    old, self._session = self._session, None
+                    # Usually over already; ending it frees the concurrent session.
+                    await self._end(old, timeout=_END_WAIT_S)
+                    if self._ended:
+                        await self._over(request)
+                        return
+                else:
+                    await self._limit(request)
+                    return
             if self._session is None:
                 if self._attempts >= self._max_sessions:
-                    logger.warning(f"{self}: Klyvo session limit reached ({self._max_sessions}).")
-                    await self.push_frame(
-                        RTVIServerResponseFrame(client_msg=request, error="klyvo_session_limit")
-                    )
+                    await self._limit(request)
                     return
                 # Refusals count too: a page that keeps asking cannot send Klyvo more
                 # than max_sessions requests per connection.
                 self._attempts += 1
                 try:
-                    self._session = await self._client.create_session_async(
-                        self._avatar_id, **self._options
+                    self._opening = asyncio.ensure_future(
+                        self._client.create_session_async(self._avatar_id, **self._options)
                     )
+                    opened = await asyncio.shield(self._opening)
+                    self._opening = None
                 except KlyvoError as error:
+                    self._opening = None
                     await self._refused(request, error)
                     return
-                await self._call_event_handler("on_session_created", self._session)
+                if self._ended:  # end_session() was called while Klyvo was opening it
+                    await self._end(opened)
+                    await self._over(request)
+                    return
+                self._session = opened
+                await self._call_event_handler("on_session_created", opened)
+            session = self._session
+            if session is None:  # ended by the on_session_created handler
+                await self._over(request)
+                return
             await self.push_frame(
-                RTVIServerResponseFrame(client_msg=request, data=self._session.to_page())
+                RTVIServerResponseFrame(client_msg=request, data=session.to_page())
             )
+
+    async def _over(self, request: RTVIClientMessageFrame):
+        await self.push_frame(
+            RTVIServerResponseFrame(client_msg=request, error="klyvo_session_refused:ended")
+        )
+
+    async def _limit(self, request: RTVIClientMessageFrame):
+        logger.warning(f"{self}: Klyvo session limit reached ({self._max_sessions}).")
+        await self.push_frame(
+            RTVIServerResponseFrame(client_msg=request, error="klyvo_session_limit")
+        )
 
     async def _refused(self, request: RTVIClientMessageFrame, error: KlyvoError):
         code = error.code or "error"

@@ -36,8 +36,8 @@ class FakeKlyvo:
         self.ended.append(session.token)
 
 
-def request(msg_id="1", type_="klyvo-session"):
-    return RTVIClientMessageFrame(msg_id=msg_id, type=type_, data={})
+def request(msg_id="1", type_="klyvo-session", **data):
+    return RTVIClientMessageFrame(msg_id=msg_id, type=type_, data=data)
 
 
 async def test_answers_the_session_request():
@@ -57,7 +57,11 @@ async def test_answers_the_session_request():
     response = down[0]
     assert response.client_msg.msg_id == "1"
     assert response.error is None
-    assert response.data == {"session": "tok-1", "avatar": "av-1", "api": "https://api.klyvo-ai.com"}
+    assert response.data == {
+        "session": "tok-1",
+        "avatar": "av-1",
+        "api": "https://api.klyvo-ai.com",
+    }
     assert fake.created == [("av-1", {"ttl_s": 600, "max_idle_s": 120})]
     assert [s.token for s in created] == ["tok-1"]
     # the pipeline ended: the session is closed, which frees the concurrent session
@@ -94,7 +98,11 @@ async def test_other_frames_pass_through():
     ("error", "kind", "category"),
     [
         (NotFound("no such avatar", "avatar_not_found", 404), "refused", ErrorCategory.APPLICATION),
-        (LimitExceeded("all sessions in use", "session_limit", 429), "unavailable", ErrorCategory.RATE_LIMIT),
+        (
+            LimitExceeded("all sessions in use", "session_limit", 429),
+            "unavailable",
+            ErrorCategory.RATE_LIMIT,
+        ),
         (NetworkError("no answer", "network", 0), "unavailable", ErrorCategory.CONNECTIVITY),
         (KlyvoError("down", "server_error", 503), "unavailable", ErrorCategory.SERVER),
         (KlyvoError("no minutes", "minutes_exhausted", 402), "refused", ErrorCategory.QUOTA),
@@ -128,7 +136,14 @@ async def test_session_requests_are_capped():
     processor = KlyvoAvatarProcessor(avatar_id="av-1", client=fake, max_sessions=2)
     down, _ = await run_test(
         processor,
-        frames_to_send=[request("1"), SleepFrame(0.1), request("2"), SleepFrame(0.1), request("3"), SleepFrame(0.2)],
+        frames_to_send=[
+            request("1"),
+            SleepFrame(0.1),
+            request("2"),
+            SleepFrame(0.1),
+            request("3"),
+            SleepFrame(0.2),
+        ],
         expected_down_frames=[RTVIServerResponseFrame] * 3,
         expected_up_frames=[ErrorFrame, ErrorFrame],
     )
@@ -138,6 +153,141 @@ async def test_session_requests_are_capped():
         "klyvo_session_limit",
     ]
     assert len(fake.errors) == 3  # only two requests reached Klyvo
+
+
+async def test_opens_a_new_session_when_the_page_says_it_is_over():
+    fake = FakeKlyvo(delay=0.02)
+    processor = KlyvoAvatarProcessor(avatar_id="av-1", client=fake)
+    down, _ = await run_test(
+        processor,
+        frames_to_send=[
+            request("1"),
+            SleepFrame(0.2),
+            request("2", session="tok-1"),
+            SleepFrame(0.2),
+            request("3", session="tok-1"),  # late request about the old one: gets the current
+            SleepFrame(0.2),
+        ],
+        expected_down_frames=[RTVIServerResponseFrame] * 3,
+    )
+    assert [f.data["session"] for f in down] == ["tok-1", "tok-2", "tok-2"]
+    assert len(fake.created) == 2
+    assert fake.ended == ["tok-1", "tok-2"]
+
+
+async def test_new_session_after_a_failed_renewal():
+    fake = FakeKlyvo()
+    processor = KlyvoAvatarProcessor(avatar_id="av-1", client=fake)
+
+    @processor.event_handler("on_session_created")
+    async def on_created(_processor, session):
+        if session.token == "tok-1":
+            fake.errors.append(NetworkError("no answer", "network", 0))
+
+    down, _ = await run_test(
+        processor,
+        frames_to_send=[
+            request("1"),
+            SleepFrame(0.2),
+            request("2", session="tok-1"),
+            SleepFrame(0.2),
+            request("3", session="tok-1"),
+            SleepFrame(0.2),
+        ],
+        expected_down_frames=[RTVIServerResponseFrame] * 3,
+        expected_up_frames=[ErrorFrame],
+    )
+    assert down[1].error == "klyvo_session_unavailable:network"
+    assert down[2].data["session"] == "tok-2"
+
+
+async def test_ended_on_purpose_stays_ended():
+    fake = FakeKlyvo()
+    processor = KlyvoAvatarProcessor(avatar_id="av-1", client=fake)
+
+    @processor.event_handler("on_session_created")
+    async def on_created(_processor, _session):
+        asyncio.get_running_loop().call_later(
+            0.1, lambda: asyncio.ensure_future(processor.end_session())
+        )
+
+    down, _ = await run_test(
+        processor,
+        frames_to_send=[
+            request("1"),
+            SleepFrame(0.4),
+            request("2", session="tok-1"),
+            SleepFrame(0.2),
+        ],
+        expected_down_frames=[RTVIServerResponseFrame] * 2,
+    )
+    assert down[1].error == "klyvo_session_refused:ended"
+    assert len(fake.created) == 1
+    assert fake.ended == ["tok-1"]
+
+
+async def test_ended_while_the_session_is_opening():
+    fake = FakeKlyvo(delay=0.4)
+    processor = KlyvoAvatarProcessor(avatar_id="av-1", client=fake)
+    asyncio.get_running_loop().call_later(
+        0.2, lambda: asyncio.ensure_future(processor.end_session())
+    )
+    down, _ = await run_test(
+        processor,
+        frames_to_send=[request("1"), SleepFrame(0.9)],
+        expected_down_frames=[RTVIServerResponseFrame],
+    )
+    assert down[0].error == "klyvo_session_refused:ended"
+    assert fake.ended == ["tok-1"]
+    assert processor.session is None
+
+
+async def test_ended_by_the_created_handler():
+    fake = FakeKlyvo()
+    processor = KlyvoAvatarProcessor(avatar_id="av-1", client=fake)
+    processor._event_handlers["on_session_created"].is_sync = True
+
+    @processor.event_handler("on_session_created")
+    async def on_created(_processor, _session):
+        await processor.end_session()
+
+    down, _ = await run_test(
+        processor,
+        frames_to_send=[request("1"), SleepFrame(0.3)],
+        expected_down_frames=[RTVIServerResponseFrame],
+    )
+    assert down[0].error == "klyvo_session_refused:ended"
+    assert fake.ended == ["tok-1"]
+
+
+async def test_pipeline_that_ends_while_opening_leaves_no_session():
+    fake = FakeKlyvo(delay=0.6)
+    processor = KlyvoAvatarProcessor(avatar_id="av-1", client=fake)
+    await run_test(
+        processor, frames_to_send=[request("1"), SleepFrame(0.1)], expected_down_frames=[]
+    )
+    assert len(fake.created) == 1
+    assert fake.ended == ["tok-1"]
+
+
+async def test_renewals_are_capped():
+    fake = FakeKlyvo()
+    processor = KlyvoAvatarProcessor(avatar_id="av-1", client=fake, max_sessions=2)
+    down, _ = await run_test(
+        processor,
+        frames_to_send=[
+            request("1"),
+            SleepFrame(0.2),
+            request("2", session="tok-1"),
+            SleepFrame(0.2),
+            request("3", session="tok-2"),
+            SleepFrame(0.2),
+        ],
+        expected_down_frames=[RTVIServerResponseFrame] * 3,
+    )
+    assert down[2].error == "klyvo_session_limit"
+    assert len(fake.created) == 2
+    assert fake.ended == ["tok-1", "tok-2"]
 
 
 def test_needs_an_avatar(monkeypatch):

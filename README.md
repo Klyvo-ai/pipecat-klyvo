@@ -7,7 +7,9 @@ single photo.
 
 Your bot keeps its own speech-to-text, LLM, voice and transport. `KlyvoAvatarProcessor`
 answers the page's `klyvo-session` RTVI request with a Klyvo session, opened with your
-API key on your server, and ends that session when the conversation ends.
+API key on your server, and ends that session when the conversation ends. If the avatar's
+session ends first (a long silence or the maximum duration), the page gets a new one as
+soon as someone speaks again.
 
 > This integration is built and maintained by Klyvo, the company behind the Klyvo
 > avatar API.
@@ -68,7 +70,7 @@ Constructor parameters (all keyword arguments):
 | `max_duration_s` | `3600` (Klyvo) | The conversation ends after this many seconds |
 | `max_idle_s` | `300` (Klyvo) | The conversation ends after this much silence |
 | `mood` | the avatar's | `"receptive"`, `"neutral"` or `"irritated"` |
-| `max_sessions` | `3` | Most session requests per connection, refusals included (1 to 10) |
+| `max_sessions` | `10` | Most session requests per connection, refusals included (1 to 50) |
 
 Event handlers:
 
